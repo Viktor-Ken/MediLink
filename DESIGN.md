@@ -57,7 +57,7 @@ One platform that connects every department of the hospital around the patient.
 - [x] Appointments & scheduling (create, check-in, complete, cancel, no-show; each emits a patient event)
 - [x] Admissions / wards / beds / discharge (bed auto-assignment to first free bed, double-admission guard, discharge frees the bed and closes the visit)
 - [x] Prescriptions & pharmacy orders (multi-item, route/frequency, active → dispensed / cancelled; pharmacy dispense queue page)
-- [x] Lab & radiology orders with result capture (ordered → resulted / cancelled; result JSON with optional note)
+- [x] Lab & radiology orders with result capture (ordered → resulted / cancelled; result JSON with optional note), plus optional scan/PDF/image attachments on an order (content-sniffed, size-limited, randomly-keyed, stored in S3-compatible object storage — never local disk; patients can view/download their own via the portal)
 - [x] Clinical notes (triage / progress / discharge) + visit history (auto-created admission & outpatient visits)
 
 ### M3-P — Patient self-service portal + consent (implemented)

@@ -6,6 +6,7 @@ import { emitEvent } from '../events.js';
 import { cleanText, isUuid, parseDate } from '../util.js';
 import { LRU } from '../lru.js';
 import { chatConfig, sanitizeMessages, completeChat } from '../chatEngine.js';
+import { storageConfigured, getObjectStream } from '../storage.js';
 
 const router = Router();
 router.use(requirePatient);
@@ -190,6 +191,59 @@ router.get('/investigations', async (req, res, next) => {
       [req.patientId],
     );
     res.json({ investigations: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Read-only mirror of the staff attachment routes in routes/investigations.js
+// — same storage/sniffing, but scoped to the signed-in patient's own records
+// and with no upload/delete, only list + download.
+router.get('/investigations/:id/attachments', async (req, res, next) => {
+  try {
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Order not found' });
+    const { rows: invs } = await pool.query(
+      'SELECT id FROM investigations WHERE id = $1 AND patient_id = $2',
+      [req.params.id, req.patientId],
+    );
+    if (!invs[0]) return res.status(404).json({ error: 'Order not found' });
+    const { rows } = await pool.query(
+      `SELECT id, original_filename, content_type, size_bytes, created_at
+       FROM investigation_attachments WHERE investigation_id = $1 ORDER BY created_at DESC`,
+      [req.params.id],
+    );
+    res.json({ attachments: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/investigations/:id/attachments/:attachmentId', async (req, res, next) => {
+  try {
+    if (!storageConfigured()) {
+      return res.status(503).json({ error: 'Attachments are not configured on this server' });
+    }
+    if (!isUuid(req.params.id) || !isUuid(req.params.attachmentId)) {
+      return res.status(404).json({ error: 'Attachment not found' });
+    }
+    const { rows: invs } = await pool.query(
+      'SELECT id FROM investigations WHERE id = $1 AND patient_id = $2',
+      [req.params.id, req.patientId],
+    );
+    if (!invs[0]) return res.status(404).json({ error: 'Attachment not found' });
+    const { rows } = await pool.query(
+      `SELECT object_key, original_filename, content_type
+       FROM investigation_attachments WHERE id = $1 AND investigation_id = $2`,
+      [req.params.attachmentId, req.params.id],
+    );
+    const attachment = rows[0];
+    if (!attachment) return res.status(404).json({ error: 'Attachment not found' });
+
+    const stream = await getObjectStream(attachment.object_key);
+    res.setHeader('Content-Type', attachment.content_type);
+    const safeName = attachment.original_filename.replace(/[^\w.\- ]/g, '_');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    stream.pipe(res);
   } catch (err) {
     next(err);
   }

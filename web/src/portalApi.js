@@ -60,3 +60,20 @@ export async function portalApi(path, options = {}) {
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
+
+// See apiDownloadBlob in api.js — same reasoning, patient-token variant.
+export async function portalApiDownloadBlob(path) {
+  const token = getPatientToken();
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}/api${path}`, { headers });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="([^"]+)"/);
+  const filename = match ? match[1] : 'download';
+  const blob = await res.blob();
+  return { blob, filename };
+}

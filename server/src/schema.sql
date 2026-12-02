@@ -260,6 +260,22 @@ CREATE TABLE IF NOT EXISTS investigations (
   resulted_at TIMESTAMPTZ
 );
 
+-- object_key is a random, non-guessable name (never the uploader's original
+-- filename — that's kept only in original_filename, for display) under which
+-- the file bytes live in object storage (see server/src/storage.js); content_type
+-- is the server-sniffed type from the file's actual bytes, not whatever the
+-- browser or client claimed.
+CREATE TABLE IF NOT EXISTS investigation_attachments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  investigation_id UUID NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+  object_key TEXT NOT NULL UNIQUE,
+  original_filename TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  uploaded_by UUID REFERENCES staff(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS clinical_notes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
@@ -271,6 +287,7 @@ CREATE TABLE IF NOT EXISTS clinical_notes (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE INDEX IF NOT EXISTS idx_investigation_attachments_investigation ON investigation_attachments(investigation_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_appointments_dept ON appointments(department_id, scheduled_for);
 CREATE INDEX IF NOT EXISTS idx_appointments_patient ON appointments(patient_id, scheduled_for);
 CREATE INDEX IF NOT EXISTS idx_beds_ward ON beds(ward_id);

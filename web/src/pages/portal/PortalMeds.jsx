@@ -1,6 +1,54 @@
 import { useEffect, useState } from 'react';
-import { portalApi } from '../../portalApi.js';
-import { fmtDateTime } from '../../util.js';
+import { portalApi, portalApiDownloadBlob } from '../../portalApi.js';
+import { fmtDateTime, saveBlob, fmtBytes } from '../../util.js';
+
+function PortalAttachments({ investigationId }) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open && items === null) {
+      portalApi(`/portal/investigations/${investigationId}/attachments`)
+        .then((d) => setItems(d.attachments))
+        .catch((e) => setError(e.message));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  async function onDownload(a) {
+    setError('');
+    try {
+      const { blob, filename } = await portalApiDownloadBlob(`/portal/investigations/${investigationId}/attachments/${a.id}`);
+      saveBlob(blob, filename || a.original_filename);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 6 }}>
+      <button type="button" className="btn btn-ghost" style={{ padding: '2px 8px', fontSize: 13 }} onClick={() => setOpen((v) => !v)}>
+        {open ? 'Hide files' : 'Files'}{items ? ` (${items.length})` : ''}
+      </button>
+      {open && (
+        <div style={{ marginTop: 4 }}>
+          {error && <div className="alert-error" style={{ padding: '4px 8px', fontSize: 13 }}>{error}</div>}
+          {items === null && <p className="muted">Loading…</p>}
+          {items?.length === 0 && <p className="muted">No files attached.</p>}
+          {items?.map((a) => (
+            <div key={a.id} className="row" style={{ gap: 8, alignItems: 'center', fontSize: 13, padding: '2px 0' }}>
+              <button type="button" className="btn btn-ghost" style={{ padding: '2px 8px' }} onClick={() => onDownload(a)}>
+                {a.original_filename}
+              </button>
+              <span className="psub">{fmtBytes(a.size_bytes)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function PortalMeds() {
   const [prescriptions, setPrescriptions] = useState([]);
@@ -65,6 +113,7 @@ export default function PortalMeds() {
                 {i.resulted_at ? ` — ${fmtDateTime(i.resulted_at)}` : ''}
               </div>
             )}
+            <PortalAttachments investigationId={i.id} />
           </div>
         ))}
       </div>

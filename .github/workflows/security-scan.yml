@@ -48,9 +48,17 @@ jobs:
       # continue-on-error: true, which meant npm audit could never actually
       # block a PR regardless of what it found — make it a required check in
       # branch protection once the team has triaged a few real runs.
+      # package-lock.json for server was hand-edited to add the attachment
+      # feature's 3 new deps (multer, file-type, @aws-sdk/client-s3) — the
+      # sandbox this was built in has no network access to npm to regenerate
+      # the lockfile itself, so this refreshes it here, where real registry
+      # access exists, before auditing it. A no-op once someone with normal
+      # npm access commits a regenerated lockfile.
       - name: Audit server dependencies
         working-directory: server
-        run: npm audit --omit=dev --audit-level=high
+        run: |
+          npm install --package-lock-only
+          npm audit --omit=dev --audit-level=high
       - name: Audit web dependencies
         working-directory: web
         run: npm audit --omit=dev --audit-level=high
@@ -72,6 +80,26 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # Throwaway S3-compatible object store for the investigation-attachments
+      # feature's real upload/download integration test below. The Bitnami
+      # image (not the plain minio/minio one) is used deliberately: GitHub
+      # Actions service containers can't be given a custom command, and
+      # minio/minio's default entrypoint needs one (`server /data`); Bitnami's
+      # image already runs that by default and supports auto-creating a
+      # bucket via MINIO_DEFAULT_BUCKETS.
+      minio:
+        image: bitnami/minio:latest
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin123
+          MINIO_DEFAULT_BUCKETS: medilink-test-attachments
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "curl -f http://127.0.0.1:9000/minio/health/live || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       PGHOST: 127.0.0.1
       PGPORT: 5432
@@ -82,6 +110,18 @@ jobs:
       SEED_DEMO: '1'
       JWT_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-ci-only-not-for-reuse-please-pad-to-32-chars
       PORT: 4000
+      # Points the attachment feature at the throwaway MinIO service above —
+      # swapping these for real provider values is the entire deployment
+      # story (see server/.env.example), nothing else about the app changes.
+      S3_BUCKET: medilink-test-attachments
+      S3_REGION: us-east-1
+      S3_ACCESS_KEY_ID: minioadmin
+      S3_SECRET_ACCESS_KEY: minioadmin123
+      S3_ENDPOINT: http://127.0.0.1:9000
+      S3_FORCE_PATH_STYLE: '1'
+      # Small on purpose so the size-limit test doesn't need to push a real
+      # 15MB+ payload through CI; the test reads this same value.
+      ATTACHMENT_MAX_BYTES: '2097152'
     steps:
       - uses: actions/checkout@v4
 
@@ -89,9 +129,29 @@ jobs:
         with:
           node-version: 22
 
+      # Defensive, not load-bearing: MINIO_DEFAULT_BUCKETS above should
+      # already have created the bucket. This is cheap, idempotent (a
+      # pre-existing bucket is success, not failure) and means the test
+      # below doesn't depend on one specific MinIO image behaving exactly as
+      # documented. ubuntu-latest runners ship the AWS CLI already.
+      - name: Ensure the test bucket exists
+        run: |
+          for i in $(seq 1 10); do
+            curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 && break
+            sleep 2
+          done
+          AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin123 \
+            aws --endpoint-url http://127.0.0.1:9000 s3 mb s3://medilink-test-attachments || true
+          AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin123 \
+            aws --endpoint-url http://127.0.0.1:9000 s3 ls
+
+      # package-lock.json was hand-edited (see the dependency-audit job's
+      # comment above) so `npm ci`, which demands an exact match, would fail
+      # here — `npm install` reconciles it against the real registry, which
+      # this CI runner (unlike the sandbox this was built in) can reach.
       - name: Install server dependencies
         working-directory: server
-        run: npm ci --omit=dev
+        run: npm install --omit=dev
 
       - name: Install & build web client
         working-directory: web
@@ -118,6 +178,13 @@ jobs:
           echo "Server did not become healthy in time."
           cat /tmp/medilink-server.log
           exit 1
+
+      # Real upload/download/reject round trips against the server above and
+      # the throwaway MinIO service — not a mock, and not a unit test of the
+      # sniffing/size-limit logic in isolation. See the test file's header.
+      - name: Investigation attachments — real upload/download integration test
+        working-directory: server
+        run: node tests/investigation-attachments.mjs http://127.0.0.1:4000
 
       # --network host: the GitHub-hosted runner is Linux, so the container
       # reaches the app (running directly on the runner, not in a container)

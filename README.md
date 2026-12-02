@@ -31,7 +31,7 @@ and secure messaging.
 - Appointments & scheduling (create / check-in / complete / cancel / no-show)
 - Wards & beds bed-board with live occupancy; admissions with auto bed assignment, double-admission guard, discharge
 - Prescriptions (multi-item, dose/frequency/route) with pharmacy dispense queue
-- Lab & radiology orders with result capture
+- Lab & radiology orders with result capture, with optional attachments (scans/PDFs/images) in object storage — see `server/.env.example` for setup
 - Clinical notes (triage / progress / discharge) and visit history
 
 **M3-P — Patient self-service portal & consent**

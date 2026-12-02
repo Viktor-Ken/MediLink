@@ -1,8 +1,101 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { api } from '../api.js';
+import { api, apiUpload, apiDownloadBlob } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { timeAgo, fmtDateTime } from '../util.js';
+import { timeAgo, fmtDateTime, saveBlob, fmtBytes } from '../util.js';
+
+function Attachments({ investigation, canUpload, canDelete }) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  function load() {
+    api(`/investigations/${investigation.id}/attachments`)
+      .then((d) => setItems(d.attachments))
+      .catch((e) => setError(e.message));
+  }
+
+  useEffect(() => {
+    if (open && items === null) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  async function onPick(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    setError('');
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      await apiUpload(`/investigations/${investigation.id}/attachments`, form);
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onDownload(a) {
+    setError('');
+    try {
+      const { blob, filename } = await apiDownloadBlob(`/investigations/${investigation.id}/attachments/${a.id}`);
+      saveBlob(blob, filename || a.original_filename);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function onDelete(a) {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/investigations/${investigation.id}/attachments/${a.id}`, { method: 'DELETE' });
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 6 }}>
+      <button type="button" className="btn btn-ghost" style={{ padding: '2px 8px', fontSize: 13 }} onClick={() => setOpen((v) => !v)}>
+        {open ? 'Hide files' : 'Files'}{items ? ` (${items.length})` : ''}
+      </button>
+      {open && (
+        <div style={{ marginTop: 4 }}>
+          {error && <div className="alert-error" style={{ padding: '4px 8px', fontSize: 13 }}>{error}</div>}
+          {items === null && <p className="muted">Loading…</p>}
+          {items?.length === 0 && <p className="muted">No files attached.</p>}
+          {items?.map((a) => (
+            <div key={a.id} className="row" style={{ gap: 8, alignItems: 'center', fontSize: 13, padding: '2px 0' }}>
+              <button type="button" className="btn btn-ghost" style={{ padding: '2px 8px' }} onClick={() => onDownload(a)}>
+                {a.original_filename}
+              </button>
+              <span className="psub">{fmtBytes(a.size_bytes)} · {timeAgo(a.created_at)}</span>
+              {canDelete && (
+                <button type="button" className="btn btn-ghost" style={{ color: 'var(--danger)', padding: '2px 8px' }} disabled={busy} onClick={() => onDelete(a)}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {canUpload && (
+            <label className="btn btn-ghost" style={{ padding: '2px 8px', fontSize: 13, display: 'inline-block', marginTop: 4, cursor: busy ? 'default' : 'pointer' }}>
+              {busy ? 'Uploading…' : 'Attach file'}
+              <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" style={{ display: 'none' }} disabled={busy} onChange={onPick} />
+            </label>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const STATUS_TAG = {
   scheduled: 'Scheduled', checked_in: 'Checked in', completed: 'Completed',
@@ -293,6 +386,7 @@ export default function Clinical() {
                       {isDoctor && <button className="btn btn-ghost" style={{ color: 'var(--danger)', borderColor: 'var(--border)', padding: '4px 10px' }} onClick={() => act(`/investigations/${o.id}/cancel`)}>Cancel</button>}
                     </div>
                   )}
+                  <Attachments investigation={o} canUpload={isDoctor || (isLab && o.kind === 'lab')} canDelete={isDoctor} />
                 </div>
                 <Tag s={o.status} />
               </div>
