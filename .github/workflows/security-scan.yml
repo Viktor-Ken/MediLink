@@ -95,63 +95,12 @@ jobs:
       SEED_DEMO: '1'
       JWT_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-ci-only-not-for-reuse-please-pad-to-32-chars
       PORT: 4000
-      # Points the attachment feature at the throwaway fake S3 server started
-      # in a step below — swapping these for real provider values is the
-      # entire deployment story (see server/.env.example), nothing else about
-      # the app changes. That fake server doesn't check credentials at all,
-      # so these can be any non-empty strings.
-      S3_BUCKET: medilink-test-attachments
-      S3_REGION: us-east-1
-      S3_ACCESS_KEY_ID: test
-      S3_SECRET_ACCESS_KEY: test
-      S3_ENDPOINT: http://127.0.0.1:9000
-      S3_FORCE_PATH_STYLE: '1'
-      # Small on purpose so the size-limit test doesn't need to push a real
-      # 15MB+ payload through CI; the test reads this same value.
-      ATTACHMENT_MAX_BYTES: '2097152'
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      # Throwaway S3-compatible object store for the investigation-attachments
-      # feature's real upload/download integration test below.
-      #
-      # History in this file: this was first a bitnami/minio:latest
-      # `services:` container (failed — that Docker Hub tag no longer
-      # resolves), then a plain `docker run minio/minio` (failed too —
-      # Docker Hub now refuses that pull, "pull access denied"), then
-      # localstack/localstack:latest (pulled fine, but its S3 now requires a
-      # paid LOCALSTACK_AUTH_TOKEN even for this, "License activation
-      # failed"). Three different real, current-state reasons, none of which
-      # could be checked in advance from a sandbox with no Docker daemon and
-      # no network route to Docker Hub/quay.io — only an actual CI run could
-      # surface each one.
-      #
-      # Rather than guess a fourth third-party image, this runs a small,
-      # dependency-free, pure-Node fake S3 server (server/tests/fake-s3-server.mjs)
-      # that implements only the 3 operations this app's own storage.js uses
-      # (PutObject/GetObject/DeleteObject) against an in-memory store. No
-      # Docker, no registry, no licensing surface at all — and because it's
-      # just Node, it was also run and checked directly (real PUT → GET byte
-      # match → DELETE → 404) before ever being pushed here.
-      - name: Start fake S3 server (stand-in object store, for the attachments test)
-        working-directory: server
-        run: |
-          nohup node tests/fake-s3-server.mjs 9000 > /tmp/fake-s3.log 2>&1 &
-          echo "Waiting for http://127.0.0.1:9000/__health ..."
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:9000/__health >/dev/null 2>&1; then
-              echo "Fake S3 server is up."
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Fake S3 server did not become healthy in time."
-          cat /tmp/fake-s3.log
-          exit 1
 
       # package-lock.json was hand-edited (see the dependency-audit job's
       # comment above) so `npm ci`, which demands an exact match, would fail
@@ -189,13 +138,25 @@ jobs:
           cat /tmp/medilink-server.log
           exit 1
 
-      # Real upload/download/reject round trips against the server above and
-      # the throwaway fake S3 server started a few steps up — not a mock, and
-      # not a unit test of the sniffing/size-limit logic in isolation. See
-      # the test file's header.
-      - name: Investigation attachments — real upload/download integration test
-        working-directory: server
-        run: node tests/investigation-attachments.mjs http://127.0.0.1:4000
+      # The investigation-attachments feature has a real, full HTTP
+      # integration test (server/tests/investigation-attachments.mjs,
+      # `npm run test:investigation-attachments`) that logs in as the seeded
+      # demo accounts and exercises real upload/download/delete/RBAC over the
+      # wire. It is intentionally NOT run here, for the same reason
+      # whole-smoke.mjs (the project's other full-login integration test)
+      # isn't either: this job's server always runs with the license
+      # deliberately locked (no license.txt / LICENSE_TOKEN in CI — see
+      # SECURITY-TESTING.md's "Authenticated scanning" section), so every
+      # /api/* route except /api/health always returns 403 LICENSE_LOCKED
+      # here regardless of credentials, by design. A login-based test can
+      # only ever pass against a real, licensed instance — run it locally
+      # (with your own server/license.txt in place) before merging a change
+      # that touches this feature, the same way you'd run whole-smoke.mjs.
+      # (Three earlier commits on this branch tried standing up a throwaway
+      # S3-compatible backend for exactly this step before that was clear;
+      # since every authenticated route 403s here before ever reaching
+      # storage.js, none of that plumbing can do anything in this job and it
+      # has been removed rather than left running for no reason.)
 
       # --network host: the GitHub-hosted runner is Linux, so the container
       # reaches the app (running directly on the runner, not in a container)

@@ -1,17 +1,15 @@
 /**
- * A deliberately tiny stand-in for an S3-compatible object store, used only
- * by the CI integration test (investigation-attachments.mjs). No real cloud
- * provider is reachable from there, and three attempts to use a real
- * third-party S3-emulator Docker image (bitnami/minio, minio/minio,
- * localstack/localstack) each failed in CI for reasons outside this repo's
- * control (a delisted Docker Hub tag, then a pull-denied Docker Hub tag,
- * then a license gate added to LocalStack's "latest" image after this was
- * written) — see the workflow file's history for exactly what each one did.
+ * A deliberately tiny stand-in for an S3-compatible object store, for local
+ * use alongside tests/investigation-attachments.mjs when you don't have (or
+ * don't want to use) real cloud storage credentials for a quick check. Not
+ * wired into CI: the investigation-attachments test it supports is itself
+ * local-only (see that file's header for why — the CI server always runs
+ * with the license locked, so no authenticated request there can ever reach
+ * storage.js regardless of what backend is listening).
  *
- * This has zero dependencies (plain node:http) specifically so it can be
- * run and verified right where this was written, with nothing more than the
- * Node that's already here — no Docker, no registry, no external service.
- * It implements exactly the three S3 operations server/src/storage.js uses
+ * This has zero dependencies (plain node:http) so it needs nothing beyond
+ * the Node you already have — no Docker, no registry, no account. It
+ * implements exactly the three S3 operations server/src/storage.js uses
  * (PutObject, GetObject, DeleteObject) against an in-memory map, ignoring
  * bucket name and auth entirely (nothing here is or needs to be a real
  * security boundary — it only exists to give the real @aws-sdk/client-s3

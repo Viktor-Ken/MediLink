@@ -1,11 +1,25 @@
 /**
  * Integration test for investigation result attachments: exercises the real
- * upload/download/delete flow against a running server and a real S3-compatible
- * object store (a throwaway fake S3 server in CI — see fake-s3-server.mjs and
- * .github/workflows/security-scan.yml). This is not a mock of this app's own
- * code: every check below is a live HTTP round trip through the real server
- * and real @aws-sdk/client-s3 calls, and the download checks compare actual
- * returned bytes, not just status codes.
+ * upload/download/delete flow against a running server and a real
+ * S3-compatible object store. Not a mock of this app's own code: every check
+ * below is a live HTTP round trip through the real server and real
+ * @aws-sdk/client-s3 calls, and the download checks compare actual returned
+ * bytes, not just status codes.
+ *
+ * Local-only, like tests/whole-smoke.mjs: it logs in as the seeded demo
+ * accounts, which only succeeds against a server running with a real,
+ * unlocked license (server/license.txt or LICENSE_TOKEN — see
+ * server/src/license.js). It is NOT run in CI: that job's server always runs
+ * license-locked on purpose (see SECURITY-TESTING.md, "Authenticated
+ * scanning"), so every login here would 403 there regardless of what else is
+ * wired up. Run this locally, with your own license in place, before merging
+ * a change to the attachments feature.
+ *
+ * Before running, start something S3-compatible and point the server at it
+ * via the S3_* env vars (see server/.env.example) — real S3/R2/B2/MinIO, or
+ * for a quick local check with no cloud credentials, the tiny stand-in
+ * server in fake-s3-server.mjs (`node tests/fake-s3-server.mjs`, then
+ * S3_ENDPOINT=http://127.0.0.1:9000 S3_FORCE_PATH_STYLE=1`).
  *
  * Run: node investigation-attachments.mjs [baseUrl]
  */

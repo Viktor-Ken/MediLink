@@ -69,6 +69,19 @@ account seeded by `SEED_DEMO=1`, or pass a bearer token ZAP attaches to every
 request via a ZAP HTTP Sender script. Only do this against the seeded demo
 database — never capture or replay a token from a real account.
 
+## Full authenticated integration tests (local only)
+
+A few test scripts under `server/tests/` (`whole-smoke.mjs`,
+`investigation-attachments.mjs`) log in as the seeded demo accounts and drive
+real, authenticated flows end to end. These only run locally, against a
+server with a real, unlocked license (`server/license.txt` or
+`LICENSE_TOKEN` — see `server/src/license.js`): CI's server always runs
+license-locked on purpose (see "Authenticated scanning" above), so every
+`/api/*` route except `/api/health` always returns 403 there regardless of
+credentials, and a login-based test can never pass in that job. Run the
+relevant script locally (e.g. `npm run test:investigation-attachments` in
+`server/`) before merging a change to the feature it covers.
+
 ## Other layers worth adding later
 
 - **SAST**: a tool like Semgrep or CodeQL for static analysis of the server
