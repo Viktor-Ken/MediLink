@@ -1,9 +1,11 @@
 /**
  * Integration test for investigation result attachments: exercises the real
- * upload/download/delete flow against a running server and real S3-compatible
- * object storage (a throwaway MinIO in CI — see .github/workflows/security-scan.yml).
- * This is not a mock: every check below is a live HTTP round trip, and the
- * download checks compare actual returned bytes, not just status codes.
+ * upload/download/delete flow against a running server and a real S3-compatible
+ * object store (a throwaway fake S3 server in CI — see fake-s3-server.mjs and
+ * .github/workflows/security-scan.yml). This is not a mock of this app's own
+ * code: every check below is a live HTTP round trip through the real server
+ * and real @aws-sdk/client-s3 calls, and the download checks compare actual
+ * returned bytes, not just status codes.
  *
  * Run: node investigation-attachments.mjs [baseUrl]
  */

@@ -95,16 +95,16 @@ jobs:
       SEED_DEMO: '1'
       JWT_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-ci-only-not-for-reuse-please-pad-to-32-chars
       PORT: 4000
-      # Points the attachment feature at the throwaway LocalStack (S3) container
-      # started in a step below — swapping these for real provider values is
-      # the entire deployment story (see server/.env.example), nothing else
-      # about the app changes. LocalStack's community edition doesn't check
-      # credentials, so these can be any non-empty strings.
+      # Points the attachment feature at the throwaway fake S3 server started
+      # in a step below — swapping these for real provider values is the
+      # entire deployment story (see server/.env.example), nothing else about
+      # the app changes. That fake server doesn't check credentials at all,
+      # so these can be any non-empty strings.
       S3_BUCKET: medilink-test-attachments
       S3_REGION: us-east-1
       S3_ACCESS_KEY_ID: test
       S3_SECRET_ACCESS_KEY: test
-      S3_ENDPOINT: http://127.0.0.1:4566
+      S3_ENDPOINT: http://127.0.0.1:9000
       S3_FORCE_PATH_STYLE: '1'
       # Small on purpose so the size-limit test doesn't need to push a real
       # 15MB+ payload through CI; the test reads this same value.
@@ -122,38 +122,36 @@ jobs:
       # History in this file: this was first a bitnami/minio:latest
       # `services:` container (failed — that Docker Hub tag no longer
       # resolves), then a plain `docker run minio/minio` (failed too —
-      # Docker Hub now refuses that pull as well, "pull access denied").
-      # Rather than guess a third MinIO distribution path, this uses
-      # LocalStack instead: a widely-used, actively maintained AWS emulator
-      # whose free/community image reliably includes S3 and is the standard
-      # choice for exactly this CI use case. Run directly with `docker run`,
-      # not a `services:` container, since GitHub Actions services can't be
-      # given a custom command — same reason the ZAP scan a few steps below
-      # is also a plain docker run.
-      - name: Start LocalStack (S3-compatible, for the attachments test)
+      # Docker Hub now refuses that pull, "pull access denied"), then
+      # localstack/localstack:latest (pulled fine, but its S3 now requires a
+      # paid LOCALSTACK_AUTH_TOKEN even for this, "License activation
+      # failed"). Three different real, current-state reasons, none of which
+      # could be checked in advance from a sandbox with no Docker daemon and
+      # no network route to Docker Hub/quay.io — only an actual CI run could
+      # surface each one.
+      #
+      # Rather than guess a fourth third-party image, this runs a small,
+      # dependency-free, pure-Node fake S3 server (server/tests/fake-s3-server.mjs)
+      # that implements only the 3 operations this app's own storage.js uses
+      # (PutObject/GetObject/DeleteObject) against an in-memory store. No
+      # Docker, no registry, no licensing surface at all — and because it's
+      # just Node, it was also run and checked directly (real PUT → GET byte
+      # match → DELETE → 404) before ever being pushed here.
+      - name: Start fake S3 server (stand-in object store, for the attachments test)
+        working-directory: server
         run: |
-          docker run -d --name localstack -p 4566:4566 \
-            -e SERVICES=s3 -e DEFAULT_REGION=us-east-1 \
-            localstack/localstack:latest
-          ok=
+          nohup node tests/fake-s3-server.mjs 9000 > /tmp/fake-s3.log 2>&1 &
+          echo "Waiting for http://127.0.0.1:9000/__health ..."
           for i in $(seq 1 30); do
-            if AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
-                aws --endpoint-url http://127.0.0.1:4566 --region us-east-1 s3 ls >/dev/null 2>&1; then
-              ok=1
-              break
+            if curl -fsS http://127.0.0.1:9000/__health >/dev/null 2>&1; then
+              echo "Fake S3 server is up."
+              exit 0
             fi
-            sleep 2
+            sleep 1
           done
-          if [ -z "$ok" ]; then
-            echo "LocalStack S3 did not become ready in time."
-            docker logs localstack
-            exit 1
-          fi
-          AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
-            aws --endpoint-url http://127.0.0.1:4566 --region us-east-1 \
-            s3 mb s3://medilink-test-attachments
-          AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
-            aws --endpoint-url http://127.0.0.1:4566 --region us-east-1 s3 ls
+          echo "Fake S3 server did not become healthy in time."
+          cat /tmp/fake-s3.log
+          exit 1
 
       # package-lock.json was hand-edited (see the dependency-audit job's
       # comment above) so `npm ci`, which demands an exact match, would fail
@@ -192,8 +190,9 @@ jobs:
           exit 1
 
       # Real upload/download/reject round trips against the server above and
-      # the throwaway MinIO service — not a mock, and not a unit test of the
-      # sniffing/size-limit logic in isolation. See the test file's header.
+      # the throwaway fake S3 server started a few steps up — not a mock, and
+      # not a unit test of the sniffing/size-limit logic in isolation. See
+      # the test file's header.
       - name: Investigation attachments — real upload/download integration test
         working-directory: server
         run: node tests/investigation-attachments.mjs http://127.0.0.1:4000
