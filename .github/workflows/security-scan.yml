@@ -95,15 +95,16 @@ jobs:
       SEED_DEMO: '1'
       JWT_SECRET: ${{ github.run_id }}-${{ github.run_attempt }}-ci-only-not-for-reuse-please-pad-to-32-chars
       PORT: 4000
-      # Points the attachment feature at the throwaway MinIO container started
-      # in a step below —
-      # swapping these for real provider values is the entire deployment
-      # story (see server/.env.example), nothing else about the app changes.
+      # Points the attachment feature at the throwaway LocalStack (S3) container
+      # started in a step below — swapping these for real provider values is
+      # the entire deployment story (see server/.env.example), nothing else
+      # about the app changes. LocalStack's community edition doesn't check
+      # credentials, so these can be any non-empty strings.
       S3_BUCKET: medilink-test-attachments
       S3_REGION: us-east-1
-      S3_ACCESS_KEY_ID: minioadmin
-      S3_SECRET_ACCESS_KEY: minioadmin123
-      S3_ENDPOINT: http://127.0.0.1:9000
+      S3_ACCESS_KEY_ID: test
+      S3_SECRET_ACCESS_KEY: test
+      S3_ENDPOINT: http://127.0.0.1:4566
       S3_FORCE_PATH_STYLE: '1'
       # Small on purpose so the size-limit test doesn't need to push a real
       # 15MB+ payload through CI; the test reads this same value.
@@ -116,30 +117,43 @@ jobs:
           node-version: 22
 
       # Throwaway S3-compatible object store for the investigation-attachments
-      # feature's real upload/download integration test below. Run directly
-      # with `docker run` rather than as a `services:` container: GitHub
-      # Actions services can't be given a custom command, and minio/minio's
-      # image needs one (`server /data`) — it has no usable default. This
-      # mirrors how the ZAP scan further down is already run in this file,
-      # for the same reason.
-      - name: Start MinIO (S3-compatible, for the attachments test)
+      # feature's real upload/download integration test below.
+      #
+      # History in this file: this was first a bitnami/minio:latest
+      # `services:` container (failed — that Docker Hub tag no longer
+      # resolves), then a plain `docker run minio/minio` (failed too —
+      # Docker Hub now refuses that pull as well, "pull access denied").
+      # Rather than guess a third MinIO distribution path, this uses
+      # LocalStack instead: a widely-used, actively maintained AWS emulator
+      # whose free/community image reliably includes S3 and is the standard
+      # choice for exactly this CI use case. Run directly with `docker run`,
+      # not a `services:` container, since GitHub Actions services can't be
+      # given a custom command — same reason the ZAP scan a few steps below
+      # is also a plain docker run.
+      - name: Start LocalStack (S3-compatible, for the attachments test)
         run: |
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin123 \
-            minio/minio server /data
-          for i in $(seq 1 15); do
-            curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 && break
+          docker run -d --name localstack -p 4566:4566 \
+            -e SERVICES=s3 -e DEFAULT_REGION=us-east-1 \
+            localstack/localstack:latest
+          ok=
+          for i in $(seq 1 30); do
+            if AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+                aws --endpoint-url http://127.0.0.1:4566 --region us-east-1 s3 ls >/dev/null 2>&1; then
+              ok=1
+              break
+            fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:9000/minio/health/live || {
-            echo "MinIO did not become healthy in time."
-            docker logs minio
+          if [ -z "$ok" ]; then
+            echo "LocalStack S3 did not become ready in time."
+            docker logs localstack
             exit 1
-          }
-          AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin123 \
-            aws --endpoint-url http://127.0.0.1:9000 s3 mb s3://medilink-test-attachments
-          AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin123 \
-            aws --endpoint-url http://127.0.0.1:9000 s3 ls
+          fi
+          AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+            aws --endpoint-url http://127.0.0.1:4566 --region us-east-1 \
+            s3 mb s3://medilink-test-attachments
+          AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+            aws --endpoint-url http://127.0.0.1:4566 --region us-east-1 s3 ls
 
       # package-lock.json was hand-edited (see the dependency-audit job's
       # comment above) so `npm ci`, which demands an exact match, would fail
